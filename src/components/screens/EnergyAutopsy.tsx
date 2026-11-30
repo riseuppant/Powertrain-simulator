@@ -172,7 +172,7 @@ export function EnergyAutopsy({ run }: { run: RunData }) {
         </div>
       ) : run.integrity.hasLateralLossInput ? (
         <div className="callout callout-violet" style={{ fontSize: 12 }}>
-          <strong>External lateral-loss input:</strong> this run has <code>lateralLossInput_W</code> but no curvature-based lateral model outputs. The external input is not calculated steering, yaw, or tire-force dynamics.
+          <strong>External lateral-loss input:</strong> this run contains a nonzero <code>lateralLossInput_W</code> supplied from outside the model. It is separate from the curvature-based lateral-force estimate.
         </div>
       ) : (
         <div className="callout callout-violet" style={{ fontSize: 12 }}>

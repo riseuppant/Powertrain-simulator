@@ -202,7 +202,7 @@ export function validateSeriesRecords(
     hasV2BrakeSplit: hasCol("regenWheelPower_W") && hasCol("frictionWheelPower_W"),
     hasBatteryCurrent: hasCol("batteryCurrent_A"),
     hasAuxPower: hasCol("auxPower_W"),
-    hasLateralLossInput: hasCol("lateralLossInput_W"),
+    hasLateralLossInput: series.some((r) => typeof r.lateralLossInput_W === "number" && Math.abs(r.lateralLossInput_W) > 1e-9),
     hasLateralModel: series.some((r) => typeof r.curvature_1pm === "number" && Math.abs(r.curvature_1pm) > 1e-10) && hasCol("lateralAccel_mps2") && hasCol("lateralTireLoss_W"),
     warnings,
     presentColumns,
