@@ -90,7 +90,7 @@ export function makeDemo(): RunData {
     initialSOC: 0.9,
     finalSOC: soc,
     socClipped: false,
-    lateralModelStatus: "external lateral-loss input only; lateral vehicle dynamics are not modeled",
+    lateralModelStatus: "synthetic demo has no curvature input; lateral model outputs unavailable",
     parameters: {
       mass_kg: mass,
       Cd: cd,

@@ -6,7 +6,8 @@
 % battery parameters needed to reproduce its Simulink model exactly.
 %
 % To use a drive cycle, place drive_cycle.csv in the Current Folder with:
-%   columns: time_s, speed_kmh, optional grade_deg, auxPower_W, lateralLoss_W
+%   columns: time_s, speed_kmh, optional grade_deg, auxPower_W,
+%   lateralLoss_W, curvature_1pm. Curvature enables an approximate lateral model.
 % Numeric data only, no header row. If absent, a clearly illustrative short
 % test cycle is used. Do not report the illustrative cycle as NEDC or WLTP.
 
@@ -34,6 +35,9 @@ P.batteryCapacity_kWh = 30;       % ASSUMPTION: editable usable-energy capacity
 P.initialSOC = 1.0;               % initial SOC fraction
 P.auxPower_W = 0;                 % adjustable auxiliary load, W
 P.g = 9.81;
+% Only required for a cycle with nonzero curvature_1pm; replace with real data.
+P.cgToFrontAxle_m = NaN; P.cgToRearAxle_m = NaN;
+P.corneringStiffnessFront_Nprad = NaN; P.corneringStiffnessRear_Nprad = NaN;
 
 % Optional motor map CSV columns: motor_speed_rpm, motor_torque_Nm, efficiency.
 % Efficiency values may be fractions (0.90) or percentages (90).
@@ -64,6 +68,8 @@ if isfile(cycleFile)
     end
     if size(raw,2) >= 4, auxIn = raw(:,4); else, auxIn = P.auxPower_W*ones(size(tIn)); end
     if size(raw,2) >= 5, lateralLossIn = raw(:,5); else, lateralLossIn = zeros(size(tIn)); end
+    if size(raw,2) >= 6, curvatureIn = raw(:,6); else, curvatureIn = zeros(size(tIn)); end
+    curvatureIn(~isfinite(curvatureIn))=0;
     cycleLabel = 'Imported drive cycle';
 else
     % Demonstration input only, not NEDC/WLTP. Linear speed ramps, km/h.
@@ -92,17 +98,18 @@ else
     gradeIn = zeros(size(tIn));
     auxIn = P.auxPower_W*ones(size(tIn));
     lateralLossIn = zeros(size(tIn));
+    curvatureIn = zeros(size(tIn));
     cycleLabel = 'Illustrative test cycle (not NEDC/WLTP)';
     warning('drive_cycle.csv not found. Running illustrative test cycle.');
 end
 
 % Validate and resample uniformly for a stable discrete simulation.
 tIn = tIn(:); vIn = vIn(:); gradeIn = gradeIn(:);
-auxIn=auxIn(:); lateralLossIn=lateralLossIn(:);
+auxIn=auxIn(:); lateralLossIn=lateralLossIn(:); curvatureIn=curvatureIn(:);
 [tIn, order] = sort(tIn); vIn = vIn(order); gradeIn = gradeIn(order);
-auxIn=auxIn(order); lateralLossIn=lateralLossIn(order);
+auxIn=auxIn(order); lateralLossIn=lateralLossIn(order); curvatureIn=curvatureIn(order);
 [tIn, uniqueIdx] = unique(tIn, 'stable'); vIn = vIn(uniqueIdx); gradeIn = gradeIn(uniqueIdx);
-auxIn=auxIn(uniqueIdx); lateralLossIn=lateralLossIn(uniqueIdx);
+auxIn=auxIn(uniqueIdx); lateralLossIn=lateralLossIn(uniqueIdx); curvatureIn=curvatureIn(uniqueIdx);
 if numel(tIn) < 2 || tIn(1) < 0 || any(diff(tIn) <= 0)
     error('Drive-cycle time must contain at least two increasing, nonnegative samples.');
 end
@@ -112,6 +119,15 @@ vRef = interp1(tIn, vIn, t, 'linear');
 grade = interp1(tIn, gradeIn, t, 'linear');
 auxPower = interp1(tIn, auxIn, t, 'linear');
 lateralLossPower = interp1(tIn, lateralLossIn, t, 'linear');
+curvature = interp1(tIn, curvatureIn, t, 'linear');
+hasCurvature=any(abs(curvature)>1e-10);
+if hasCurvature
+    req={'cgToFrontAxle_m','cgToRearAxle_m','corneringStiffnessFront_Nprad','corneringStiffnessRear_Nprad'};
+    for q=1:numel(req)
+        f=req{q};
+        if ~isfinite(P.(f)) || P.(f)<=0, error('Curvature present; set positive P.%s from vehicle/tire data.',f); end
+    end
+end
 N = numel(t);
 
 %% 3) Initialize forward vehicle model and driver controller
@@ -121,6 +137,7 @@ Froll = zeros(N,1); Fdrag = zeros(N,1); Fgrade = zeros(N,1);
 Fdrive = zeros(N,1); Fbrake = zeros(N,1); Ftractive = zeros(N,1);
 Pwheel = zeros(N,1); Pmotor = zeros(N,1); Pbattery = zeros(N,1);
 PtractionBattery=zeros(N,1); Paux=zeros(N,1); Plat=zeros(N,1);
+yawRate=zeros(N,1); lateralAccel=zeros(N,1); FyFront=zeros(N,1); FyRear=zeros(N,1); PlatTire=zeros(N,1);
 Proll=zeros(N,1); Paero=zeros(N,1); Pgrade=zeros(N,1); Pinertia=zeros(N,1);
 Tmotor = zeros(N,1); motorRPM = zeros(N,1);
 etaMotorSignal = P.eta_motor*ones(N,1);
@@ -152,6 +169,14 @@ for k = 1:N-1
     Fresist = Froll(k) + Fdrag(k) + Fgrade(k);
     Pinertia(k)=P.mass_kg*aCmd*v(k); Proll(k)=Froll(k)*v(k);
     Paero(k)=Fdrag(k)*v(k); Pgrade(k)=Fgrade(k)*v(k);
+    yawRate(k)=v(k)*curvature(k);
+    lateralAccel(k)=v(k)*yawRate(k);
+    if hasCurvature
+        L=P.cgToFrontAxle_m+P.cgToRearAxle_m;
+        FyFront(k)=P.mass_kg*lateralAccel(k)*P.cgToRearAxle_m/L;
+        FyRear(k)=P.mass_kg*lateralAccel(k)*P.cgToFrontAxle_m/L;
+        PlatTire(k)=v(k)*(FyFront(k)^2/P.corneringStiffnessFront_Nprad + FyRear(k)^2/P.corneringStiffnessRear_Nprad);
+    end
 
     % Required tractive force to follow controller-requested acceleration.
     Frequest = P.mass_kg*aCmd + Fresist;
@@ -209,7 +234,7 @@ for k = 1:N-1
         PtractionBattery(k) = Pmotor(k)*etaMotorNow*P.eta_inverter;
     end
     Paux(k)=max(0,auxPower(k));
-    Plat(k)=max(0,lateralLossPower(k));
+    Plat(k)=max(0,lateralLossPower(k))+PlatTire(k);
     Pbattery(k)=PtractionBattery(k)+Paux(k)+Plat(k);
     energy_kWh = Pbattery(k)*dt/3.6e6;
     SOC(k+1) = min(1, max(0, SOC(k) - energy_kWh/P.batteryCapacity_kWh));
@@ -220,6 +245,7 @@ Froll(end) = Froll(end-1); Fdrag(end) = Fdrag(end-1); Fgrade(end) = Fgrade(end-1
 motorRPM(end) = motorRPM(end-1); Tmotor(end) = Tmotor(end-1);
 Pwheel(end) = Pwheel(end-1); Pmotor(end) = Pmotor(end-1); Pbattery(end) = Pbattery(end-1);
 PtractionBattery(end)=PtractionBattery(end-1); Paux(end)=Paux(end-1); Plat(end)=Plat(end-1);
+yawRate(end)=yawRate(end-1); lateralAccel(end)=lateralAccel(end-1); FyFront(end)=FyFront(end-1); FyRear(end)=FyRear(end-1); PlatTire(end)=PlatTire(end-1);
 Proll(end)=Proll(end-1); Paero(end)=Paero(end-1); Pgrade(end)=Pgrade(end-1); Pinertia(end)=Pinertia(end-1);
 Fdrive(end) = Fdrive(end-1); Fbrake(end) = Fbrake(end-1);
 Ftractive(end) = Ftractive(end-1); accel(end) = accel(end-1);
@@ -252,11 +278,11 @@ fprintf('Recovered battery energy: %.3f kWh\n',max(0,-trapz(t,min(PtractionBatte
 
 % Explainable energy ledger. Force-work terms are signed physical contributions.
 ledgerCategory = {'Rolling resistance';'Aerodynamic drag';'Positive grade work'; ...
-    'Positive acceleration work';'Auxiliary load';'External lateral-loss input'; ...
+    'Positive acceleration work';'Auxiliary load';'External lateral-loss input';'Estimated lateral tire-slip loss'; ...
     'Recovered regenerative energy';'Net battery energy'};
 ledgerEnergy_kWh = [trapz(t,max(Proll,0)); trapz(t,max(Paero,0)); ...
     trapz(t,max(Pgrade,0)); trapz(t,max(Pinertia,0)); trapz(t,Paux); ...
-    trapz(t,Plat); -trapz(t,min(PtractionBattery,0)); trapz(t,Pbattery)]/3.6e6;
+    trapz(t,max(lateralLossPower,0)); trapz(t,PlatTire); -trapz(t,min(PtractionBattery,0)); trapz(t,Pbattery)]/3.6e6;
 energyLedger = table(ledgerCategory,ledgerEnergy_kWh,'VariableNames',{'category','energy_kWh'});
 writetable(energyLedger,'EV_energy_ledger.csv');
 
@@ -278,8 +304,8 @@ else
 end
 writetable(eventLog,'EV_energy_events.csv');
 
-results=table(t,3.6*vRef,3.6*v,grade*180/pi,accel,Froll,Fdrag,Fgrade,Pinertia,motorRPM,Tmotor,etaMotorSignal,Pwheel,Pmotor,PtractionBattery,Paux,Plat,Pbattery,SOC, ...
- 'VariableNames',{'time_s','targetSpeed_kmh','vehicleSpeed_kmh','grade_deg','acceleration_mps2','rollingForce_N','aeroForce_N','gradeForce_N','inertiaPower_W','motorSpeed_rpm','motorTorque_Nm','motorEfficiency','wheelPower_W','motorPower_W','tractionBatteryPower_W','auxPower_W','lateralLossInput_W','batteryPower_W','SOC_fraction'});
+results=table(t,3.6*vRef,3.6*v,grade*180/pi,accel,Froll,Fdrag,Fgrade,Pinertia,motorRPM,Tmotor,etaMotorSignal,Pwheel,Pmotor,PtractionBattery,Paux,lateralLossPower,curvature,yawRate,lateralAccel,FyFront,FyRear,PlatTire,Plat,Pbattery,SOC, ...
+ 'VariableNames',{'time_s','targetSpeed_kmh','vehicleSpeed_kmh','grade_deg','acceleration_mps2','rollingForce_N','aeroForce_N','gradeForce_N','inertiaPower_W','motorSpeed_rpm','motorTorque_Nm','motorEfficiency','wheelPower_W','motorPower_W','tractionBatteryPower_W','auxPower_W','lateralLossInput_W','curvature_1pm','yawRate_radps','lateralAccel_mps2','frontLateralForce_N','rearLateralForce_N','lateralTireLoss_W','totalLateralLoss_W','batteryPower_W','SOC_fraction'});
 writetable(results,'EV_model_output.csv');
 fprintf('Time series exported to EV_model_output.csv\n');
 fprintf('Energy ledger and event log exported for webpage use.\n');

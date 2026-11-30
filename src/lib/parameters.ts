@@ -46,6 +46,22 @@ const unitInterval = (label: string, allowZero = true) => (v: ParameterValue): s
 export const MATLAB_PARAMETERS: ParameterSpec[] = [
   // Vehicle and road
   {
+    key: "cgToFrontAxle_m", label: "CG to front axle", category: "Lateral dynamics", kind: "number", unit: "m", rangeLabel: "> 0",
+    templateDefault: null, defaultSource: "assumed", description: "Distance from vehicle centre of gravity to front axle; required for curvature-based lateral estimates.", requiresNewMatlabRun: true, optionalInEvRun: true, validate: posNumber("CG to front axle"),
+  },
+  {
+    key: "cgToRearAxle_m", label: "CG to rear axle", category: "Lateral dynamics", kind: "number", unit: "m", rangeLabel: "> 0",
+    templateDefault: null, defaultSource: "assumed", description: "Distance from vehicle centre of gravity to rear axle; required for curvature-based lateral estimates.", requiresNewMatlabRun: true, optionalInEvRun: true, validate: posNumber("CG to rear axle"),
+  },
+  {
+    key: "corneringStiffnessFront_Nprad", label: "Front axle cornering stiffness", category: "Lateral dynamics", kind: "number", unit: "N/rad", rangeLabel: "> 0",
+    templateDefault: null, defaultSource: "assumed", description: "Linear tire cornering stiffness for the front axle; required for tire-slip loss estimation.", requiresNewMatlabRun: true, optionalInEvRun: true, validate: posNumber("Front axle cornering stiffness"),
+  },
+  {
+    key: "corneringStiffnessRear_Nprad", label: "Rear axle cornering stiffness", category: "Lateral dynamics", kind: "number", unit: "N/rad", rangeLabel: "> 0",
+    templateDefault: null, defaultSource: "assumed", description: "Linear tire cornering stiffness for the rear axle; required for tire-slip loss estimation.", requiresNewMatlabRun: true, optionalInEvRun: true, validate: posNumber("Rear axle cornering stiffness"),
+  },
+  {
     key: "mass_kg",
     label: "Vehicle mass",
     category: "Vehicle and road",
@@ -255,7 +271,7 @@ export const MATLAB_PARAMETERS: ParameterSpec[] = [
     rangeLabel: "true / false",
     templateDefault: false,
     defaultSource: "assumed",
-    description: "When true, ev_run.m interpolates motor efficiency from the CSV map.",
+    description: "When true, ev_powertrain_simulation.m interpolates motor efficiency from the CSV map.",
     requiresNewMatlabRun: true,
     validate: () => null,
   },
@@ -268,7 +284,7 @@ export const MATLAB_PARAMETERS: ParameterSpec[] = [
     rangeLabel: "CSV path",
     templateDefault: "motor_efficiency_map.csv",
     defaultSource: "assumed",
-    description: "3-column CSV [rpm, torque_Nm, efficiency] read by ev_run.m.",
+    description: "3-column CSV [rpm, torque_Nm, efficiency] read by ev_powertrain_simulation.m.",
     requiresNewMatlabRun: true,
     validate: (v) => (typeof v === "string" && v.trim().length > 0 ? null : "Filename cannot be empty."),
   },
@@ -361,12 +377,12 @@ export const MATLAB_PARAMETERS: ParameterSpec[] = [
     rangeLabel: "> 0",
     templateDefault: null,
     defaultSource: "assumed",
-    description: "Constant auxiliary electrical load (ev_run.m requires > 0; cycle CSV can override).",
+    description: "Constant auxiliary electrical load (ev_powertrain_simulation.m requires > 0; cycle CSV can override).",
     requiresNewMatlabRun: true,
     validate: posNumber("Baseline auxiliary power"),
   },
 
-  // Driver and controller (accepted via getp() in ev_run.m)
+  // Driver and controller (accepted via getp() in ev_powertrain_simulation.m)
   {
     key: "Kp",
     label: "Driver proportional gain (Kp)",
@@ -376,7 +392,7 @@ export const MATLAB_PARAMETERS: ParameterSpec[] = [
     rangeLabel: "Optional (default 0.8)",
     templateDefault: 0.8,
     defaultSource: "assumed",
-    description: "Optional PID proportional gain read via getp(P,'Kp',0.8) in ev_run.m.",
+    description: "Optional PID proportional gain read via getp(P,'Kp',0.8) in ev_powertrain_simulation.m.",
     requiresNewMatlabRun: true,
     optionalInEvRun: true,
     validate: nonNegNumber("Kp"),
@@ -390,7 +406,7 @@ export const MATLAB_PARAMETERS: ParameterSpec[] = [
     rangeLabel: "Optional (default 0.025)",
     templateDefault: 0.025,
     defaultSource: "assumed",
-    description: "Optional PID integral gain read via getp(P,'Ki',0.025) in ev_run.m.",
+    description: "Optional PID integral gain read via getp(P,'Ki',0.025) in ev_powertrain_simulation.m.",
     requiresNewMatlabRun: true,
     optionalInEvRun: true,
     validate: nonNegNumber("Ki"),
@@ -404,7 +420,7 @@ export const MATLAB_PARAMETERS: ParameterSpec[] = [
     rangeLabel: "Optional (default 0.05)",
     templateDefault: 0.05,
     defaultSource: "assumed",
-    description: "Optional PID derivative gain read via getp(P,'Kd',0.05) in ev_run.m.",
+    description: "Optional PID derivative gain read via getp(P,'Kd',0.05) in ev_powertrain_simulation.m.",
     requiresNewMatlabRun: true,
     optionalInEvRun: true,
     validate: nonNegNumber("Kd"),
@@ -490,6 +506,7 @@ export function extractParamsFromRun(run: RunData | undefined): {
 export function validateParameters(values: Record<string, ParameterValue>): Record<string, string> {
   const errors: Record<string, string> = {};
   for (const spec of MATLAB_PARAMETERS) {
+    if (spec.optionalInEvRun && (values[spec.key] === null || values[spec.key] === undefined || values[spec.key] === "")) continue;
     const err = spec.validate(values[spec.key] ?? null);
     if (err) errors[spec.key] = err;
   }
@@ -504,7 +521,7 @@ export function exportMatlabScript(
 ): string {
   const lines = [
     "% Generated by EV Energy Autopsy - Model Setup export",
-    "% Review every parameter and source tag before executing ev_run.m.",
+    "% Review every parameter and source tag before executing ev_powertrain_simulation.m.",
   ];
   for (const spec of MATLAB_PARAMETERS) {
     const val = values[spec.key];
@@ -518,7 +535,7 @@ export function exportMatlabScript(
   const srcPairs = MATLAB_PARAMETERS.filter((s) => s.key !== "useMotorEfficiencyMap" && s.key !== "motorEfficiencyMapFile")
     .map((s) => `  '${s.key}', '${sources[s.key] ?? s.defaultSource}'`);
   lines.push(srcPairs.join(", ...\n") + ");");
-  lines.push(`% R = ev_run(P, '${cycleFile}', '${outDir}');`);
+  lines.push(`% R = ev_powertrain_simulation(P, '${cycleFile}', '${outDir}');`);
   return lines.join("\n");
 }
 
@@ -562,7 +579,7 @@ export function buildCapabilities(
     unavailableReasons.sankey = "Requires EV_energy_ledger.csv to populate gross flow attribution.";
   }
   if (!integrity.hasBatteryCurrent) {
-    unavailableReasons.current = "batteryCurrent_A is not exported by ev_run.m; current stress is unavailable.";
+    unavailableReasons.current = "batteryCurrent_A is not exported by ev_powertrain_simulation.m; current stress is unavailable.";
   }
 
   return {
@@ -578,8 +595,20 @@ export function buildCapabilities(
     canShowSankeyFlow: ledgerLength > 0,
     canShowBatteryCurrent: integrity.hasBatteryCurrent,
     canDetectEventWindows: integrity.rowCount >= 2,
-    lateralDynamicsMode: "external-input-only",
+    lateralDynamicsMode: integrity.hasLateralModel
+      ? "curvature-based-estimate"
+      : integrity.hasLateralLossInput
+        ? "external-input-only"
+        : "unavailable",
     unavailableReasons,
   };
+  if (integrity.hasLateralModel) {
+    unavailableReasons.lateralDynamics = "Curvature-based quasi-steady bicycle estimate is present; tire-slip losses depend on supplied parameters and are not a validated full vehicle model.";
+  } else if (integrity.hasLateralLossInput) {
+    unavailableReasons.lateralDynamics = "Only an external lateral-loss input is present; curvature-based lateral forces were not calculated in this run.";
+  } else {
+    unavailableReasons.lateralDynamics = "This run has no curvature-based lateral outputs.";
+  }
 }
+
 

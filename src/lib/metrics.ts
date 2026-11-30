@@ -23,6 +23,7 @@ export interface RunMetrics {
   regenBrakingShare_pct: number | null;
   auxEnergy_kWh: number | null;
   lateralInputEnergy_kWh: number | null;
+  lateralTireLoss_kWh: number | null;
   avgRollingForce_N: number | null;
   avgAeroForce_N: number | null;
   avgGradeForce_N: number | null;
@@ -198,6 +199,9 @@ export function computeRunMetrics(
     auxEnergy_kWh: capabilities.canShowAuxLoad ? integrate(rows, "auxPower_W", "positive") : null,
     lateralInputEnergy_kWh: run.integrity.hasLateralLossInput
       ? integrate(rows, "lateralLossInput_W", "positive")
+      : null,
+    lateralTireLoss_kWh: run.integrity.hasLateralModel
+      ? integrate(rows, "lateralTireLoss_W", "positive")
       : null,
     avgRollingForce_N: capabilities.canShowRoadLoads ? sumRoll / rows.length : null,
     avgAeroForce_N: capabilities.canShowRoadLoads ? sumAero / rows.length : null,

@@ -97,7 +97,7 @@ export function PresentMode({ run, metrics, onClose }: Props) {
             <h1 className="slide-title">What can the MATLAB model tell us?</h1>
             <div className="slide-body">
               <p>
-                This tool explores outputs from a physics-based forward EV simulation model (<code>ev_run.m</code>).
+                This tool explores outputs from a physics-based forward EV simulation model (<code>ev_powertrain_simulation.m</code>).
                 The simulation predicts how a modeled vehicle would use battery energy when following a specified drive cycle.
               </p>
               <p style={{ marginTop: 16 }}>Key questions this analysis answers:</p>
@@ -121,13 +121,13 @@ export function PresentMode({ run, metrics, onClose }: Props) {
             <h1 className="slide-title">Model architecture</h1>
             <div className="slide-body">
               <p>
-                <code>ev_run.m</code> implements a forward longitudinal vehicle dynamics model. Given a drive cycle (target speed profile) and vehicle parameters, it simulates:
+                <code>ev_powertrain_simulation.m</code> implements a forward longitudinal vehicle dynamics model. Given a drive cycle (target speed profile) and vehicle parameters, it simulates:
               </p>
               <ol style={{ margin: "14px 0 0 20px", lineHeight: 2.2 }}>
                 <li>Speed tracking via PID controller</li>
                 <li>Road-load forces (rolling resistance, aerodynamic drag, grade force)</li>
                 <li>Motor torque and speed (with optional efficiency map)</li>
-                <li>Battery power draw (traction + auxiliary + lateral input)</li>
+                <li>Battery power draw (traction + auxiliary + external input + estimated tire-slip loss when curvature data is supplied)</li>
                 <li>SOC evolution from initial condition</li>
                 <li>Regenerative braking (force-share parameter, power cap, min-speed gate)</li>
               </ol>
@@ -144,7 +144,7 @@ export function PresentMode({ run, metrics, onClose }: Props) {
               </div>
 
               <div className="callout callout-violet" style={{ marginTop: 20, fontSize: 12 }}>
-                <strong>Not modeled:</strong> steering, yaw, tire lateral forces, cornering energy, thermal effects, battery aging.
+                <strong>Scope:</strong> optional curvature inputs enable quasi-steady lateral-force and tire-slip-loss estimates. Full steering/yaw handling dynamics, thermal effects, and battery aging are outside the model.
               </div>
             </div>
           </div>
@@ -240,4 +240,5 @@ export function PresentMode({ run, metrics, onClose }: Props) {
     </div>
   );
 }
+
 

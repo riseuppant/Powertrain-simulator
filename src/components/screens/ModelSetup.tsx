@@ -24,7 +24,7 @@ export function ModelSetup({ run }: { run: RunData }) {
   const [exported, setExported] = useState(false);
 
   const errors = useMemo(() => validateParameters(params), [params]);
-  const hasRequiredNaN = MATLAB_PARAMETERS.some((p) => params[p.key] === null || params[p.key] === undefined);
+  const hasRequiredNaN = MATLAB_PARAMETERS.some((p) => !p.optionalInEvRun && (params[p.key] === null || params[p.key] === undefined));
   const canExport = Object.keys(errors).length === 0 && !hasRequiredNaN;
 
   function setValue(key: string, raw: string) {
@@ -76,7 +76,7 @@ export function ModelSetup({ run }: { run: RunData }) {
         <span aria-hidden="true">⚠</span>
         <span>
           Parameter changes here configure a future MATLAB run. <strong>They do not recalculate results in the browser.</strong>{" "}
-          Export the parameter file and run <code>ev_run(P)</code> in MATLAB to generate new simulation output.
+          Export the parameter file and run <code>ev_powertrain_simulation(P)</code> in MATLAB to generate new simulation output.
         </span>
       </div>
 
@@ -144,7 +144,7 @@ export function ModelSetup({ run }: { run: RunData }) {
                     {/* Value input */}
                     <div>
                       {isNaN_ ? (
-                        <div className="required-badge">Required input</div>
+                        <div className="required-badge">{spec.optionalInEvRun ? "Optional input" : "Required input"}</div>
                       ) : (
                         <input
                           type="number"
@@ -217,12 +217,10 @@ export function ModelSetup({ run }: { run: RunData }) {
             })}
         </div>
         <div className="callout callout-violet" style={{ marginTop: 16, fontSize: 12 }}>
-          <strong>Lateral dynamics:</strong> {run.capabilities.lateralDynamicsMode} -
-          this model does not calculate steering, yaw, tire lateral forces, or cornering energy.
-          The <code>lateralLossInput_W</code> column is an external input only.
+          <strong>Lateral model:</strong> {run.capabilities.lateralDynamicsMode}. With curvature in the cycle and the optional geometry/tire parameters, MATLAB estimates yaw rate, lateral acceleration, axle forces, and tire-slip power. This is a quasi-steady estimate, not a full validated handling model.
         </div>
         <div className="callout" style={{ marginTop: 10, fontSize: 12 }}>
-          <strong>Battery current:</strong> <code>batteryCurrent_A</code> is not exported by <code>ev_run.m</code>.
+          <strong>Battery current:</strong> <code>batteryCurrent_A</code> is not exported by <code>ev_powertrain_simulation.m</code>.
           Battery stress current view is unavailable for all runs.
         </div>
       </div>
@@ -251,9 +249,10 @@ export function ModelSetup({ run }: { run: RunData }) {
                 ["Motor efficiency", run.integrity.hasMotorEfficiency ? "✓ Present" : "- Absent"],
                 ["Road-load forces", run.integrity.hasForces ? "✓ Present" : "- Absent"],
                 ["Brake split (v2)", run.integrity.hasV2BrakeSplit ? "✓ Present" : "- Absent"],
-                ["Battery current", run.integrity.hasBatteryCurrent ? "✓ Present" : "- Not exported by ev_run.m"],
+                ["Battery current", run.integrity.hasBatteryCurrent ? "✓ Present" : "- Not exported by ev_powertrain_simulation.m"],
                 ["Auxiliary power", run.integrity.hasAuxPower ? "✓ Present" : "- Absent"],
-                ["Lateral loss input", run.integrity.hasLateralLossInput ? "✓ Present (external input only)" : "- Absent"],
+                ["Curvature lateral model", run.integrity.hasLateralModel ? "✓ Estimated outputs present" : "- No curvature model outputs"],
+                ["External lateral-loss input", run.integrity.hasLateralLossInput ? "✓ Present" : "- Absent"],
               ].map(([label, result]) => (
                 <tr key={label}>
                   <td>{label}</td>
@@ -294,15 +293,15 @@ export function ModelSetup({ run }: { run: RunData }) {
       <div className="panel">
         <div className="panel-header">
           <p className="panel-title">Model limitations audit</p>
-          <p className="panel-sub">Known scope boundaries of ev_run.m</p>
+          <p className="panel-sub">Model scope and interpretation notes</p>
         </div>
         <div className="stack stack-8">
           {[
             { label: "Battery current", detail: "batteryCurrent_A is not exported - battery stress current unavailable." },
-            { label: "Lateral dynamics", detail: "lateralLossInput_W is external input only. Steering, yaw, tire lateral forces, and cornering energy are not modeled." },
+            { label: "Lateral model", detail: run.integrity.hasLateralModel ? "Curvature-based quasi-steady bicycle estimates are present. Tire-slip loss depends on supplied parameters and is not validated as a full handling model." : "Curvature-based lateral estimates require a curvature_1pm cycle column and justified axle geometry and tire cornering stiffness. An external loss input alone is not a lateral-dynamics calculation." },
             { label: "Motor efficiency map", detail: "Available only when a 3-column CSV is uploaded and motorEfficiency column is present in time series." },
-            { label: "Thermal modeling", detail: "Battery and motor thermal limits are not modeled by ev_run.m." },
-            { label: "Road grade profile", detail: "Grade is taken from the drive-cycle input; ev_run.m does not compute terrain elevation." },
+            { label: "Thermal modeling", detail: "Battery and motor thermal limits are not modeled by ev_powertrain_simulation.m." },
+            { label: "Road grade profile", detail: "Grade is taken from the drive-cycle input; the model does not compute terrain elevation." },
           ].map(({ label, detail }) => (
             <div key={label} className="callout callout-amber" style={{ fontSize: 12 }}>
               <strong>{label}:</strong> {detail}
@@ -313,4 +312,5 @@ export function ModelSetup({ run }: { run: RunData }) {
     </div>
   );
 }
+
 

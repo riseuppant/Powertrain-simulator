@@ -84,8 +84,8 @@ export function RunLoader({ onClose }: { onClose: () => void }) {
             motorMap: existing?.motorMap ?? [],
             schemaVersion: meta.schemaVersion ?? existing?.schemaVersion ?? 1,
             sourceFiles: { ...(existing?.sourceFiles ?? {}), metadata: file.name } as SourceFilesRecord,
-            integrity: existing?.integrity ?? { valid: false, schemaVersion: 1, rowCount: 0, monotonicTime: false, nonNegativeTime: false, hasTargetSpeed: false, hasVehicleSpeed: false, hasSOC: false, hasMotorSignals: false, hasMotorEfficiency: false, hasForces: false, hasV2BrakeSplit: false, hasBatteryCurrent: false, hasAuxPower: false, hasLateralLossInput: false, warnings: ["Awaiting time-series CSV"], presentColumns: [], missingOptionalColumns: [] },
-            capabilities: existing?.capabilities ?? { schemaVersion: 1, canComputeDistance: false, canComputeTrackingError: false, canShowSOC: false, canShowRoadLoads: false, canShowBrakeSplit: false, canShowAuxLoad: false, canShowMotorEnvelope: false, canShowMotorMap: false, canShowSankeyFlow: false, canShowBatteryCurrent: false, canDetectEventWindows: false, lateralDynamicsMode: "external-input-only", unavailableReasons: {} },
+            integrity: existing?.integrity ?? { valid: false, schemaVersion: 1, rowCount: 0, monotonicTime: false, nonNegativeTime: false, hasTargetSpeed: false, hasVehicleSpeed: false, hasSOC: false, hasMotorSignals: false, hasMotorEfficiency: false, hasForces: false, hasV2BrakeSplit: false, hasBatteryCurrent: false, hasAuxPower: false, hasLateralLossInput: false, hasLateralModel: false, warnings: ["Awaiting time-series CSV"], presentColumns: [], missingOptionalColumns: [] },
+            capabilities: existing?.capabilities ?? { schemaVersion: 1, canComputeDistance: false, canComputeTrackingError: false, canShowSOC: false, canShowRoadLoads: false, canShowBrakeSplit: false, canShowAuxLoad: false, canShowMotorEnvelope: false, canShowMotorMap: false, canShowSankeyFlow: false, canShowBatteryCurrent: false, canDetectEventWindows: false, lateralDynamicsMode: "unavailable", unavailableReasons: {} },
           };
           upsertRun(patch as RunData);
           selectRun(runId);
@@ -160,7 +160,7 @@ export function RunLoader({ onClose }: { onClose: () => void }) {
           schemaVersion: integrity.schemaVersion,
           sourceFiles: { ...(existing?.sourceFiles ?? {}), timeSeries: file.name } as SourceFilesRecord,
           integrity,
-          capabilities: existing?.capabilities ?? { schemaVersion: 1, canComputeDistance: false, canComputeTrackingError: false, canShowSOC: false, canShowRoadLoads: false, canShowBrakeSplit: false, canShowAuxLoad: false, canShowMotorEnvelope: false, canShowMotorMap: false, canShowSankeyFlow: false, canShowBatteryCurrent: false, canDetectEventWindows: false, lateralDynamicsMode: "external-input-only", unavailableReasons: {} },
+          capabilities: existing?.capabilities ?? { schemaVersion: 1, canComputeDistance: false, canComputeTrackingError: false, canShowSOC: false, canShowRoadLoads: false, canShowBrakeSplit: false, canShowAuxLoad: false, canShowMotorEnvelope: false, canShowMotorMap: false, canShowSankeyFlow: false, canShowBatteryCurrent: false, canDetectEventWindows: false, lateralDynamicsMode: "unavailable", unavailableReasons: {} },
         };
         upsertRun(run);
         selectRun(runId);

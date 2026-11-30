@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import type { RunData } from "@/lib/types";
-import { fmt } from "@/lib/metrics";
+import { computeRunMetrics, fmt } from "@/lib/metrics";
 import { detectEventWindows } from "@/lib/events";
 import { TelemetryChart } from "@/components/TelemetryChart";
 
@@ -11,6 +11,7 @@ export function EnergyAutopsy({ run }: { run: RunData }) {
   const ledger = run.ledger;
   const events = run.events;
   const cap = run.capabilities;
+  const metrics = computeRunMetrics(run);
 
   const [demandThreshold, setDemandThreshold] = useState(15);
   const [mergeGap, setMergeGap] = useState(5);
@@ -151,11 +152,31 @@ export function EnergyAutopsy({ run }: { run: RunData }) {
         </div>
       )}
 
-      {/* ── Lateral input note ───────────────────────────────── */}
-      {run.integrity.hasLateralLossInput && (
+      {/* ── Lateral dynamics / external loss inputs ──────────── */}
+      {run.integrity.hasLateralModel ? (
+        <div className="panel">
+          <div className="panel-header">
+            <div>
+              <p className="panel-title">Curvature-based lateral estimate</p>
+              <p className="panel-sub">Quasi-steady bicycle approximation; tire-slip power depends on supplied axle geometry and cornering stiffness.</p>
+            </div>
+            <span className="pill">Model estimate</span>
+          </div>
+          <div className="grid-2">
+            <TelemetryChart rows={rows} primaryKey="lateralAccel_mps2" primaryLabel="Lateral acceleration" unit="m/s²" accentColor="var(--violet)" decimals={2} height={150} />
+            <TelemetryChart rows={rows} primaryKey="frontLateralForce_N" primaryLabel="Front axle lateral force" unit="N" accentColor="var(--cyan)" decimals={0} height={150} />
+            <TelemetryChart rows={rows} primaryKey="rearLateralForce_N" primaryLabel="Rear axle lateral force" unit="N" accentColor="var(--violet)" decimals={0} height={150} />
+            <TelemetryChart rows={rows} primaryKey="lateralTireLoss_W" primaryLabel="Estimated tire-slip loss" unit="W" accentColor="var(--amber)" decimals={1} height={150} />
+          </div>
+          <div className="metric-note" style={{ marginTop: 10 }}>Estimated tire-slip energy: {fmt(metrics?.lateralTireLoss_kWh, 4)} kWh. This is an approximation and requires justified tire parameters.</div>
+        </div>
+      ) : run.integrity.hasLateralLossInput ? (
         <div className="callout callout-violet" style={{ fontSize: 12 }}>
-          <strong>Lateral loss input:</strong> <code>lateralLossInput_W</code> is an <em>external input</em> to the MATLAB model, not a calculated lateral-dynamics signal.
-          This model does not compute steering, yaw, tire lateral forces, or cornering energy.
+          <strong>External lateral-loss input:</strong> this run has <code>lateralLossInput_W</code> but no curvature-based lateral model outputs. The external input is not calculated steering, yaw, or tire-force dynamics.
+        </div>
+      ) : (
+        <div className="callout callout-violet" style={{ fontSize: 12 }}>
+          Lateral dynamics are unavailable for this run. Add cycle curvature and required vehicle/tire parameters in MATLAB to calculate the model estimate.
         </div>
       )}
 

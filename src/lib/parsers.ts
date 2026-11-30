@@ -39,6 +39,13 @@ export const seriesRowSchema = z
     tractionBatteryPower_W: z.number().finite().optional(),
     auxPower_W: z.number().finite().optional(),
     lateralLossInput_W: z.number().finite().optional(),
+    curvature_1pm: z.number().finite().optional(),
+    yawRate_radps: z.number().finite().optional(),
+    lateralAccel_mps2: z.number().finite().optional(),
+    frontLateralForce_N: z.number().finite().optional(),
+    rearLateralForce_N: z.number().finite().optional(),
+    lateralTireLoss_W: z.number().finite().optional(),
+    totalLateralLoss_W: z.number().finite().optional(),
     batteryCurrent_A: z.number().finite().optional(),
     SOC_fraction: z.number().finite().optional(),
   })
@@ -80,6 +87,9 @@ const OPTIONAL_V2_COLUMNS = [
   "tractionBatteryPower_W",
   "auxPower_W",
   "lateralLossInput_W",
+  "curvature_1pm",
+  "lateralAccel_mps2",
+  "lateralTireLoss_W",
   "SOC_fraction",
 ];
 
@@ -193,6 +203,7 @@ export function validateSeriesRecords(
     hasBatteryCurrent: hasCol("batteryCurrent_A"),
     hasAuxPower: hasCol("auxPower_W"),
     hasLateralLossInput: hasCol("lateralLossInput_W"),
+    hasLateralModel: series.some((r) => typeof r.curvature_1pm === "number" && Math.abs(r.curvature_1pm) > 1e-10) && hasCol("lateralAccel_mps2") && hasCol("lateralTireLoss_W"),
     warnings,
     presentColumns,
     missingOptionalColumns,

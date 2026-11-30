@@ -9,6 +9,7 @@ export type ParameterCategory =
   | "Vehicle and road"
   | "Powertrain"
   | "Battery and regenerative braking"
+  | "Lateral dynamics"
   | "Driver and controller";
 
 export interface SeriesRow {
@@ -37,6 +38,13 @@ export interface SeriesRow {
   tractionBatteryPower_W?: number;
   auxPower_W?: number;
   lateralLossInput_W?: number;
+  curvature_1pm?: number;
+  yawRate_radps?: number;
+  lateralAccel_mps2?: number;
+  frontLateralForce_N?: number;
+  rearLateralForce_N?: number;
+  lateralTireLoss_W?: number;
+  totalLateralLoss_W?: number;
   batteryPower_W: number;
   batteryCurrent_A?: number;
   SOC_fraction?: number;
@@ -103,6 +111,7 @@ export interface DataIntegrityReport {
   hasBatteryCurrent: boolean;
   hasAuxPower: boolean;
   hasLateralLossInput: boolean;
+  hasLateralModel: boolean;
   warnings: string[];
   presentColumns: string[];
   missingOptionalColumns: string[];
@@ -121,7 +130,7 @@ export interface CapabilityMap {
   canShowSankeyFlow: boolean;
   canShowBatteryCurrent: boolean;
   canDetectEventWindows: boolean;
-  lateralDynamicsMode: "external-input-only";
+  lateralDynamicsMode: "curvature-based-estimate" | "external-input-only" | "unavailable";
   unavailableReasons: Record<string, string>;
 }
 

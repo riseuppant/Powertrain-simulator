@@ -1,12 +1,13 @@
-function R = ev_run(P, cycleFile, outDir)
+function R = ev_powertrain_simulation(P, cycleFile, outDir)
 %EV_RUN Schema-v2 forward EV powertrain simulation.
-% CSV cycle columns: time_s, speed_kmh, optional grade_deg, auxPower_W,
-% lateralLossInput_W. Outputs are estimates, not measured vehicle data.
+% CSV columns: time_s, speed_kmh, optional grade_deg, auxPower_W,
+% lateralLossInput_W, curvature_1pm. Curvature enables an approximate linear
+% bicycle model and tire-slip loss estimate. Outputs are estimates, not measurements.
 % Parameters marked ASSUMPTION must be supplied/verified by the project team.
 
 if nargin < 1 || isempty(P), error('Pass a parameter struct P. See required fields below.'); end
 if nargin < 2 || isempty(cycleFile), cycleFile = ''; end
-if nargin < 3 || isempty(outDir), outDir = fullfile(pwd,'ev_run_v2'); end
+if nargin < 3 || isempty(outDir), outDir = fullfile(pwd,'ev_powertrain_results'); end
 
 % Required parameters. This helper supplies visible placeholders, never silently
 % substitutes a plausible value for the new parameters requested by the user.
@@ -55,11 +56,13 @@ if ~isempty(cycleFile) && isfile(cycleFile)
     raw=raw(all(isfinite(raw(:,1:2)),2),:);
     if size(raw,1)<2, error('Cycle CSV needs at least two numeric time/speed rows.'); end
     ti=raw(:,1); vi=raw(:,2)/3.6;
-    gi=zeros(size(ti)); ai=P.auxPower_W*ones(size(ti)); li=zeros(size(ti));
+    gi=zeros(size(ti)); ai=P.auxPower_W*ones(size(ti)); li=zeros(size(ti)); ki=zeros(size(ti));
     if size(raw,2)>=3, gi=raw(:,3); end
     if size(raw,2)>=4, ai=raw(:,4); end
     if size(raw,2)>=5, li=raw(:,5); end
+    if size(raw,2)>=6, ki=raw(:,6); end
     gi(~isfinite(gi))=0; ai(~isfinite(ai))=0; li(~isfinite(li))=0;
+    ki(~isfinite(ki))=0;
     cycleLabel=string(cycleFile); dataSource='MATLAB cycle CSV';
 else
     ti=(0:180)'; vi=zeros(size(ti));
@@ -73,16 +76,26 @@ else
         elseif s<155, vi(j)=40/3.6;
         else, vi(j)=max(0,40-1.6*(s-155))/3.6; end
     end
-    gi=zeros(size(ti)); ai=P.auxPower_W*ones(size(ti)); li=zeros(size(ti));
+    gi=zeros(size(ti)); ai=P.auxPower_W*ones(size(ti)); li=zeros(size(ti)); ki=zeros(size(ti));
     cycleLabel="Illustrative demonstration cycle (not NEDC/WLTP)"; dataSource='synthetic illustrative cycle';
-    warning('ev_run:DemoCycle','No cycle file supplied; using illustrative demo cycle.');
+    warning('ev_powertrain_simulation:DemoCycle','No cycle file supplied; using illustrative demo cycle.');
 end
-[ti,ix]=sort(ti(:)); vi=vi(ix); gi=gi(ix); ai=ai(ix); li=li(ix);
-[ti,iu]=unique(ti,'stable'); vi=vi(iu); gi=gi(iu); ai=ai(iu); li=li(iu);
+[ti,ix]=sort(ti(:)); vi=vi(ix); gi=gi(ix); ai=ai(ix); li=li(ix); ki=ki(ix);
+[ti,iu]=unique(ti,'stable'); vi=vi(iu); gi=gi(iu); ai=ai(iu); li=li(iu); ki=ki(iu);
 if numel(ti)<2 || ti(1)<0 || any(diff(ti)<=0), error('Cycle time must be increasing and nonnegative.'); end
 dt=median(diff(ti)); t=(ti(1):dt:ti(end))';
 vRef=interp1(ti,vi,t,'linear'); grade=interp1(ti,gi,t,'linear');
 aux=interp1(ti,ai,t,'linear'); latLoss=interp1(ti,li,t,'linear');
+curvature=interp1(ti,ki,t,'linear'); hasCurvature=any(abs(curvature)>1e-10);
+if hasCurvature
+    req={'cgToFrontAxle_m','cgToRearAxle_m','corneringStiffnessFront_Nprad','corneringStiffnessRear_Nprad'};
+    for q=1:numel(req)
+        f=req{q};
+        if ~isfield(P,f) || ~isscalar(P.(f)) || ~isfinite(P.(f)) || P.(f)<=0
+            error('Curvature found in cycle. Set positive P.%s using vehicle/tire data.',f);
+        end
+    end
+end
 N=numel(t); mEff=P.mass_kg*P.rotationalInertiaFactor;
 
 % Allocate output signals.
@@ -92,6 +105,7 @@ Fregen=zeros(N,1); Ffriction=zeros(N,1); Ftractive=zeros(N,1);
 motorRPM=zeros(N,1); Tmotor=zeros(N,1); etaMotor=P.eta_motor*ones(N,1);
 Pwheel=zeros(N,1); Pmotor=zeros(N,1); PregenWheel=zeros(N,1); PfrictionWheel=zeros(N,1);
 PtractionBattery=zeros(N,1); Paux=zeros(N,1); Plat=zeros(N,1); Pbattery=zeros(N,1);
+yawRate=zeros(N,1); lateralAccel=zeros(N,1); FyFront=zeros(N,1); FyRear=zeros(N,1); PlatTire=zeros(N,1);
 Proll=zeros(N,1); Paero=zeros(N,1); Pgrade=zeros(N,1); Pinertia=zeros(N,1);
 
 % Driver/controller assumptions; may be overridden in P.
@@ -131,6 +145,17 @@ for k=1:N-1
     Pinertia(k)=mEff*accel(k)*v(k);
     Proll(k)=Froll(k)*v(k); Paero(k)=Fdrag(k)*v(k); Pgrade(k)=Fgrade(k)*v(k);
 
+    % Linear bicycle approximation: cycle curvature -> yaw/lateral acceleration.
+    % Lateral tire slip power is an estimate using small-angle linear tire stiffness.
+    yawRate(k)=v(k)*curvature(k);
+    lateralAccel(k)=v(k)*yawRate(k);
+    if hasCurvature
+        L=P.cgToFrontAxle_m+P.cgToRearAxle_m;
+        FyFront(k)=P.mass_kg*lateralAccel(k)*P.cgToRearAxle_m/L;
+        FyRear(k)=P.mass_kg*lateralAccel(k)*P.cgToFrontAxle_m/L;
+        PlatTire(k)=v(k)*(FyFront(k)^2/P.corneringStiffnessFront_Nprad + FyRear(k)^2/P.corneringStiffnessRear_Nprad);
+    end
+
     if Fdrive(k)>0
         Tmotor(k)=Fdrive(k)*P.wheelRadius_m/(P.finalDriveRatio*P.eta_finalDrive);
         Pmotor(k)=Tmotor(k)*motorOmega; Pwheel(k)=Fdrive(k)*v(k);
@@ -153,7 +178,7 @@ for k=1:N-1
     else
         Ffriction(k)=Fbrake(k); PfrictionWheel(k)=Fbrake(k)*v(k);
     end
-    Paux(k)=max(0,aux(k)); Plat(k)=max(0,latLoss(k));
+    Paux(k)=max(0,aux(k)); Plat(k)=max(0,latLoss(k))+PlatTire(k);
     Pbattery(k)=PtractionBattery(k)+Paux(k)+Plat(k);
 end
 
@@ -167,6 +192,7 @@ motorRPM(end)=motorRPM(end-1); Tmotor(end)=Tmotor(end-1); etaMotor(end)=etaMotor
 Pwheel(end)=Pwheel(end-1); Pmotor(end)=Pmotor(end-1); PregenWheel(end)=PregenWheel(end-1);
 PfrictionWheel(end)=PfrictionWheel(end-1); PtractionBattery(end)=PtractionBattery(end-1);
 Paux(end)=Paux(end-1); Plat(end)=Plat(end-1); Pbattery(end)=Pbattery(end-1);
+yawRate(end)=yawRate(end-1); lateralAccel(end)=lateralAccel(end-1); FyFront(end)=FyFront(end-1); FyRear(end)=FyRear(end-1); PlatTire(end)=PlatTire(end-1);
 Proll(end)=Proll(end-1); Paero(end)=Paero(end-1); Pgrade(end)=Pgrade(end-1); Pinertia(end)=Pinertia(end-1);
 SOCraw=P.initialSOC-cumtrapz(t,Pbattery)/3.6e6/P.batteryCapacity_kWh;
 socClipped=any(SOCraw>1 | SOCraw<0);
@@ -178,11 +204,11 @@ distance_km=trapz(t,v)/1000; netEnergy_kWh=trapz(t,Pbattery)/3.6e6;
 consumption=netEnergy_kWh/distance_km*100;
 rangeEstimate=(P.initialSOC*P.batteryCapacity_kWh)/(consumption/100);
 if ~exist(outDir,'dir'), mkdir(outDir); end
-results=table(t,3.6*vRef,3.6*v,grade*180/pi,accel,aCmdLog,Froll,Fdrag,Fgrade,Fdrive,Fbrake,Fregen,Ffriction,torqueLimitLog,Pinertia,motorRPM,Tmotor,etaMotor,Pwheel,Pmotor,PregenWheel,PfrictionWheel,PtractionBattery,Paux,Plat,Pbattery,SOC, ...
- 'VariableNames',{'time_s','targetSpeed_kmh','vehicleSpeed_kmh','grade_deg','acceleration_mps2','commandedAccel_mps2','rollingForce_N','aeroForce_N','gradeForce_N','driveForce_N','brakeForce_N','regenForceApplied_N','frictionBrakeForce_N','torqueLimit_Nm','inertiaPower_W','motorSpeed_rpm','motorTorque_Nm','motorEfficiency','wheelPower_W','motorPower_W','regenWheelPower_W','frictionWheelPower_W','tractionBatteryPower_W','auxPower_W','lateralLossInput_W','batteryPower_W','SOC_fraction'});
+results=table(t,3.6*vRef,3.6*v,grade*180/pi,accel,aCmdLog,Froll,Fdrag,Fgrade,Fdrive,Fbrake,Fregen,Ffriction,torqueLimitLog,Pinertia,motorRPM,Tmotor,etaMotor,Pwheel,Pmotor,PregenWheel,PfrictionWheel,PtractionBattery,Paux,latLoss,curvature,yawRate,lateralAccel,FyFront,FyRear,PlatTire,Plat,Pbattery,SOC, ...
+ 'VariableNames',{'time_s','targetSpeed_kmh','vehicleSpeed_kmh','grade_deg','acceleration_mps2','commandedAccel_mps2','rollingForce_N','aeroForce_N','gradeForce_N','driveForce_N','brakeForce_N','regenForceApplied_N','frictionBrakeForce_N','torqueLimit_Nm','inertiaPower_W','motorSpeed_rpm','motorTorque_Nm','motorEfficiency','wheelPower_W','motorPower_W','regenWheelPower_W','frictionWheelPower_W','tractionBatteryPower_W','auxPower_W','lateralLossInput_W','curvature_1pm','yawRate_radps','lateralAccel_mps2','frontLateralForce_N','rearLateralForce_N','lateralTireLoss_W','totalLateralLoss_W','batteryPower_W','SOC_fraction'});
 writetable(results,fullfile(outDir,'EV_model_output.csv'));
-ledgerCategory={'Rolling resistance';'Aerodynamic drag';'Positive grade work';'Positive acceleration work';'Auxiliary load';'External lateral-loss input';'Recovered regenerative energy';'Net battery energy'};
-ledger_kWh=[trapz(t,max(Proll,0));trapz(t,max(Paero,0));trapz(t,max(Pgrade,0));trapz(t,max(Pinertia,0));trapz(t,Paux);trapz(t,Plat);-trapz(t,min(PtractionBattery,0));netEnergy_kWh]/3.6e6;
+ledgerCategory={'Rolling resistance';'Aerodynamic drag';'Positive grade work';'Positive acceleration work';'Auxiliary load';'External lateral-loss input';'Estimated lateral tire-slip loss';'Recovered regenerative energy';'Net battery energy'};
+ledger_kWh=[trapz(t,max(Proll,0));trapz(t,max(Paero,0));trapz(t,max(Pgrade,0));trapz(t,max(Pinertia,0));trapz(t,Paux);trapz(t,max(latLoss,0));trapz(t,PlatTire);-trapz(t,min(PtractionBattery,0));netEnergy_kWh]/3.6e6;
 writetable(table(ledgerCategory,ledger_kWh,'VariableNames',{'category','energy_kWh'}),fullfile(outDir,'EV_energy_ledger.csv'));
 % Retain top samples, explicitly not merged events.
 nd=min(10,N); [~,id]=sort(Pbattery,'descend'); id=id(1:nd);
@@ -195,7 +221,7 @@ meta=struct('schemaVersion',2,'dataSource',dataSource,'cycleLabel',char(cycleLab
  'finalSOC',SOC(end),'initialSOC',P.initialSOC,'estimatedRange_km',rangeEstimate,'socClipped',socClipped, ...
  'regenRecoveryFactor_source','assumed','rotationalInertiaFactor_source','assumed','regenMaxPower_W_source','assumed', ...
  'regenMinSpeed_mps_source','assumed','auxPower_W_source','assumed','parameters',P,'parameterSources',P.parameterSources, ...
- 'lateralModelStatus','external lateral-loss input only; lateral vehicle dynamics are not modeled');
+ 'lateralModelStatus',char(getLateralStatus(hasCurvature)));
 fid=fopen(fullfile(outDir,'EV_run_meta.json'),'w'); if fid<0, error('Cannot write metadata JSON in %s',outDir); end
 fwrite(fid,jsonencode(meta,'PrettyPrint',true),'char'); fclose(fid);
 
@@ -206,4 +232,9 @@ end
 
 function v=getp(P,name,defaultValue)
 if isfield(P,name), v=P.(name); else, v=defaultValue; end
+end
+
+function s=getLateralStatus(hasCurvature)
+if hasCurvature, s="linear bicycle estimate enabled; tire-slip loss depends on supplied parameters";
+else, s="no curvature supplied; lateral force/loss outputs are zero"; end
 end
